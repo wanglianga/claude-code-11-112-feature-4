@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialDocument } from './character';
 import { computeViews } from './scene';
-import { hitTest, renderScene, hitRotateHandle } from './renderer';
+import { hitTest, renderScene, hitRotateHandle, renderPoseOverlay } from './renderer';
 
 /** 无 node-canvas 环境下的 2D context 桩：方法全部空实现，属性可写 */
 function makeStubCtx(): CanvasRenderingContext2D {
@@ -70,6 +70,34 @@ describe('渲染与命中测试', () => {
     const hit = hitTest(d, views, wrist);
     // 不崩溃，且不会返回这个退化对象
     expect(hit?.id).not.toBe('hand-l');
+  });
+
+  it('摆姿叠加层 renderPoseOverlay 在全空 ctx 桩下不抛错（可达/不可达两种）', () => {
+    const d = createInitialDocument();
+    const views = computeViews(d);
+    const root = views['upper-arm-l'].worldPosition;
+    const reached = {
+      root,
+      targetWorld: { x: root.x + 60, y: root.y + 40 },
+      effectiveTargetWorld: { x: root.x + 60, y: root.y + 40 },
+      candidates: [
+        { id: 'A' as const, elbowWorld: { x: root.x + 30, y: root.y - 20 }, valid: true },
+        { id: 'B' as const, elbowWorld: { x: root.x + 30, y: root.y + 20 }, valid: false },
+      ],
+      ghostElbow: { x: root.x + 30, y: root.y - 20 },
+      ghostWrist: { x: root.x + 60, y: root.y + 40 },
+      reached: true,
+      groundY: 540,
+      blockReason: null,
+    };
+    expect(() => renderPoseOverlay(makeStubCtx(), reached, 92, 84, 960)).not.toThrow();
+    const unreachable = {
+      ...reached,
+      targetWorld: { x: root.x + 900, y: root.y },
+      effectiveTargetWorld: null,
+      reached: false,
+    };
+    expect(() => renderPoseOverlay(makeStubCtx(), unreachable, 92, 84, 960)).not.toThrow();
   });
 
   it('旋转手柄命中检测与选中对象世界姿态联动', () => {

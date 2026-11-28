@@ -5,6 +5,7 @@ import { Toolbar } from './components/Toolbar';
 import { CanvasStage } from './components/CanvasStage';
 import { ObjectTree } from './components/ObjectTree';
 import { DetailsPanel } from './components/DetailsPanel';
+import { PosePanel } from './components/PosePanel';
 import { Timeline } from './components/Timeline';
 import { useWorkbenchStore } from './hooks/useStore';
 
@@ -91,6 +92,7 @@ export default function App() {
           <Timeline store={store} />
         </div>
         <div className="right-col">
+          <PosePanel store={store} />
           <DetailsPanel store={store} />
         </div>
       </main>

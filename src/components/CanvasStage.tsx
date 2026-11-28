@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { WorkbenchStore } from '../core/store';
-import { hitRotateHandle, hitTest, renderScene } from '../core/renderer';
+import { hitRotateHandle, hitTest, renderPoseOverlay, renderScene } from '../core/renderer';
 import { invert, transformVector, type Mat3, type Vec2 } from '../core/math2d';
 import { useWorkbenchStore } from '../hooks/useStore';
 
@@ -10,10 +10,18 @@ const CANVAS_H = 560;
 type Gesture =
   | { kind: 'translate'; id: string; startPointer: Vec2; parentInvLinear: Mat3 }
   | { kind: 'rotate'; id: string; parentRotation: number }
+  | { kind: 'pose-target' }
   | null;
 
 interface Props {
   store: WorkbenchStore;
+}
+
+function clampCanvas(p: Vec2): Vec2 {
+  return {
+    x: Math.min(Math.max(p.x, 0), CANVAS_W),
+    y: Math.min(Math.max(p.y, 0), CANVAS_H),
+  };
 }
 
 export function CanvasStage({ store }: Props) {
@@ -34,10 +42,20 @@ export function CanvasStage({ store }: Props) {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     renderScene(ctx, state.displayDoc, state.views, CANVAS_W, CANVAS_H, {
-      selectedId: state.selectedId,
+      selectedId: state.poseSession ? null : state.selectedId,
       hoverId: state.hoverId,
       playing: state.playing,
     });
+    const pose = state.poseSession;
+    if (pose?.solve) {
+      renderPoseOverlay(
+        ctx,
+        pose.solve.overlay,
+        pose.bone1,
+        pose.bone2,
+        CANVAS_W,
+      );
+    }
   }, [state]);
 
   const toCanvasPoint = (e: React.PointerEvent): Vec2 => {
@@ -51,7 +69,15 @@ export function CanvasStage({ store }: Props) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     const p = toCanvasPoint(e);
-    const { views, displayDoc, selectedId } = store.getState();
+    const { views, displayDoc, selectedId, poseSession } = store.getState();
+
+    // 摆姿会话：画布只用来放置橙色末端目标，不会移动骨头本身。
+    if (poseSession) {
+      gestureRef.current = { kind: 'pose-target' };
+      store.setPoseTarget(clampCanvas(p));
+      (e.target as Element).setPointerCapture(e.pointerId);
+      return;
+    }
 
     // 优先判断旋转手柄
     if (selectedId && views[selectedId]) {
@@ -110,8 +136,14 @@ export function CanvasStage({ store }: Props) {
     const s = store.getState();
 
     if (!gesture) {
+      if (s.poseSession) return; // 摆姿态不显示悬停命中，避免视觉干扰
       const hit = hitTest(s.displayDoc, s.views, p);
       store.setHover(hit?.id ?? null);
+      return;
+    }
+
+    if (gesture.kind === 'pose-target') {
+      store.setPoseTarget(clampCanvas(p));
       return;
     }
 
@@ -144,8 +176,10 @@ export function CanvasStage({ store }: Props) {
   };
 
   const finishGesture = (e: React.PointerEvent) => {
-    if (gestureRef.current) {
-      store.endDrag();
+    const gesture = gestureRef.current;
+    if (gesture) {
+      // 摆姿目标是预览，不需要结束拖拽事务（它从不进入历史）
+      if (gesture.kind !== 'pose-target') store.endDrag();
       gestureRef.current = null;
     }
     try {
@@ -171,7 +205,9 @@ export function CanvasStage({ store }: Props) {
       />
       <p className="canvas-hint">
         画布逻辑尺寸 {CANVAS_W}×{CANVAS_H}，屏幕坐标系：x 向右、y 向下，旋转正值为顺时针。
-        拖部件移动 · 拖顶部圆点旋转 · 背景不参与画布拾取（从对象树选中）。
+        {state.poseSession
+          ? '摆姿中：在画布上点击/拖动放置橙色末端目标，绿色为合法肘候选，红色虚线为地面；确认或取消在右侧面板。'
+          : '拖部件移动 · 拖顶部圆点旋转 · 背景不参与画布拾取（从对象树选中）。'}
       </p>
     </div>
   );

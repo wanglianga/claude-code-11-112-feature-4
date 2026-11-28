@@ -77,4 +77,67 @@ describe('App 挂载与端到端冒烟', () => {
     expect(screen.getByRole('alert').textContent).toContain('不可逆');
     expect(select.value).toBe('pelvis');
   });
+
+  it('摆姿工具：进入后显示候选/排除原因，改目标后确认提交并可撤销', () => {
+    vi.useFakeTimers();
+    render(<App />);
+
+    // 选中手掌 -> 进入摆姿
+    fireEvent.click(screen.getByTestId('tree-node-hand-l'));
+    fireEvent.click(screen.getByTestId('pose-enter'));
+
+    // 面板出现，两骨长与准则可见
+    const panel = screen.getByTestId('pose-panel');
+    expect(within(panel).getByText(/摆姿工具：左上臂/)).toBeTruthy();
+    expect(within(panel).getByText(/保持根点与两段骨长固定/)).toBeTruthy();
+
+    // 把目标改到明显可达处（根右侧偏下），此时出现两个肘候选 A/B
+    const sessionTarget = screen.getByTestId('pose-target-x') as HTMLInputElement;
+    const sessionTargetY = screen.getByTestId('pose-target-y') as HTMLInputElement;
+    const rootX = parseFloat(sessionTarget.value);
+    const startY = parseFloat(sessionTargetY.value);
+    fireEvent.change(screen.getByTestId('pose-target-x'), {
+      target: { value: String(rootX + 60) },
+    });
+    // 肩点约在腕点上方 176px；把目标抬到肩下方 40px，确保在臂展内
+    fireEvent.change(screen.getByTestId('pose-target-y'), {
+      target: { value: String(startY - 136) },
+    });
+    expect(screen.getByTestId('pose-candidate-A')).toBeTruthy();
+    expect(screen.getByTestId('pose-candidate-B')).toBeTruthy();
+    expect(screen.getByTestId('pose-status').textContent).toMatch(/已求解|恰好伸直/);
+
+    const confirm = screen.getByTestId('pose-confirm') as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    // 会话关闭；撤销可用
+    expect(screen.queryByTestId('pose-panel')).toBeNull();
+    const undoBtn = screen.getByText('↶ 撤销') as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(false);
+  });
+
+  it('摆姿：目标不可达时确认按钮禁用并提示未到目标', () => {
+    vi.useFakeTimers();
+    render(<App />);
+    fireEvent.click(screen.getByTestId('tree-node-hand-l'));
+    fireEvent.click(screen.getByTestId('pose-enter'));
+
+    // 目标挪到画布右上角之外（远超臂展）
+    fireEvent.change(screen.getByTestId('pose-target-x'), { target: { value: '950' } });
+    fireEvent.change(screen.getByTestId('pose-target-y'), { target: { value: '10' } });
+    expect(screen.getByTestId('pose-status').textContent).toMatch(/不可达/);
+    const confirm = screen.getByTestId('pose-confirm') as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+  });
+
+  it('摆姿取消不产生历史', () => {
+    vi.useFakeTimers();
+    render(<App />);
+    fireEvent.click(screen.getByTestId('tree-node-hand-l'));
+    fireEvent.click(screen.getByTestId('pose-enter'));
+    fireEvent.click(screen.getByTestId('pose-cancel'));
+    expect(screen.queryByTestId('pose-panel')).toBeNull();
+    const undoBtn = screen.getByText('↶ 撤销') as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(true);
+  });
 });

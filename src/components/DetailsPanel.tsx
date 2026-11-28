@@ -68,7 +68,7 @@ function NumberInput(props: {
 
 export function DetailsPanel({ store }: Props) {
   const state = useWorkbenchStore(store);
-  const { doc, displayDoc, views, selectedId, playTime } = state;
+  const { doc, displayDoc, views, selectedId, playTime, poseSession } = state;
 
   if (!selectedId || !doc.objects[selectedId]) {
     return (
@@ -83,6 +83,7 @@ export function DetailsPanel({ store }: Props) {
   const displayObj = displayDoc.objects[selectedId];
   const view = views[selectedId];
   const M = view.world;
+  const canPose = /^(upper-arm|forearm|hand)-/.test(selectedId);
 
   return (
     <div className="panel details">
@@ -101,6 +102,23 @@ export function DetailsPanel({ store }: Props) {
           世界矩阵由根到当前逐级相乘。
         </p>
       </section>
+
+      {canPose && (
+        <section className="pose-entry">
+          <h4>两骨摆姿（IK）</h4>
+          <p className="muted">
+            保持根点与两段骨长固定，以末端目标反求肩/肘角。求解用局部数学坐标（y 向上）再转画布，
+            显示两个肘候选、每个候选的排除原因与实际关节变化。
+          </p>
+          <button
+            disabled={!!poseSession}
+            onClick={() => store.beginPose(selectedId)}
+            data-testid="pose-enter"
+          >
+            {poseSession ? '摆姿会话进行中…' : '进入摆姿工具'}
+          </button>
+        </section>
+      )}
 
       <section>
         <h4>局部属性（编辑源值，可设关键帧）</h4>

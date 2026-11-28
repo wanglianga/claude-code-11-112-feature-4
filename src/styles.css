@@ -482,3 +482,160 @@ canvas.stage:active {
     overflow-y: visible;
   }
 }
+
+/* ---------- 摆姿工具 ---------- */
+.pose-panel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+
+.pose-panel h3 {
+  color: var(--warn);
+}
+
+.pose-entry button {
+  margin-top: 4px;
+}
+
+.pose-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #cfd6e2;
+  margin: 4px 0 8px;
+}
+
+.pose-section {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+
+.pose-section h4 {
+  margin: 4px 0 6px;
+}
+
+.pose-target-grid,
+.pose-limit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+
+.pose-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.pose-range span:first-child {
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.pose-range input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+
+.pose-range .unit {
+  color: var(--muted);
+}
+
+.pose-radio-row {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+}
+
+.pose-radio-row label,
+.pose-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pose-check {
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.pose-status {
+  font-weight: 600;
+  margin: 4px 0;
+  color: var(--ok);
+}
+
+.pose-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cfd6e2;
+  margin: 4px 0 8px;
+}
+
+.pose-error {
+  color: #ffb8b8;
+  background: rgba(224, 93, 93, 0.14);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pose-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.pose-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: normal;
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pose-table td {
+  padding: 3px 4px;
+  border-bottom: 1px solid rgba(59, 68, 84, 0.5);
+  vertical-align: top;
+}
+
+.pose-table tr.selected-row {
+  background: var(--accent-soft);
+}
+
+.pose-table tr.selected-row td:last-child {
+  color: var(--ok);
+}
+
+.pose-table tr.invalid-row {
+  color: var(--muted);
+}
+
+.pose-table tr.invalid-row td:last-child {
+  color: #e0a0a0;
+}
+
+.pose-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+button.primary:hover:not(:disabled) {
+  background: rgba(47, 124, 246, 0.32);
+}

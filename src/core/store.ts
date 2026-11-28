@@ -6,6 +6,16 @@ import {
   defaultLocal,
 } from './scene';
 import { SingularMatrixError, ShearUnsupportedError } from './math2d';
+import type { Vec2 } from './math2d';
+import {
+  buildPosePreviewDoc,
+  defaultPoseOptions,
+  inspectPoseArm,
+  solvePoseArm,
+  type PoseArmInfo,
+  type PoseOptions,
+  type PoseSessionSolve,
+} from './poseScene';
 import {
   createInitialDocument,
 } from './character';
@@ -22,10 +32,53 @@ interface HistoryEntry {
   doc: SceneDocument;
 }
 
+/** 摆姿会话对 UI 暴露的快照 */
+export interface PoseSessionView {
+  /** 解析后的上臂编号（左/右） */
+  armId: string;
+  upperId: string;
+  forearmId: string;
+  handId: string;
+  armName: string;
+  /** 末端目标世界坐标（画布 y 向下） */
+  targetWorld: Vec2;
+  options: PoseOptions;
+  /** 当前求解结果（含候选与排除原因）；求解失败时为 null */
+  solve: PoseSessionSolve | null;
+  /** 会话级错误（根点父级不可用等） */
+  error: string | null;
+  /** 目标是否落在画布内 */
+  targetInCanvas: boolean;
+  /** 是否可提交（必须已到达目标） */
+  canConfirm: boolean;
+  /** 会话中最近一次成功求解的局部旋转（不可达时用于保持最后合法姿态） */
+  lastValidRotations: { upper: number; forearm: number } | null;
+  /** 骨长（会话开始时固定） */
+  bone1: number;
+  bone2: number;
+  /** 根点所在父级带非 1 均匀缩放 */
+  scaledParent: boolean;
+}
+
+interface PoseSessionInternal {
+  doc: SceneDocument;
+  views: Record<string, ObjectView>;
+  arm: PoseArmInfo;
+  armId: string;
+  armName: string;
+  targetWorld: Vec2;
+  options: PoseOptions;
+  solve: PoseSessionSolve | null;
+  error: string | null;
+  lastValidRotations: { upper: number; forearm: number } | null;
+  /** 最近一次成功求解的弯曲方向，用于平局/近伸直延续弯向 */
+  lastBend: -1 | 0 | 1;
+}
+
 export interface StoreState {
   /** 编辑源文档：播放采样不会修改它 */
   doc: SceneDocument;
-  /** 画布实际展示的文档（播放/拖动时间轴时为采样副本） */
+  /** 画布实际展示的文档（播放/拖动时间轴时为采样副本，摆姿时为预览副本） */
   displayDoc: SceneDocument;
   views: Record<string, ObjectView>;
   selectedId: string | null;
@@ -42,9 +95,18 @@ export interface StoreState {
   lastSavedAt: number | null;
   dirty: boolean;
   revision: number;
+  /** 摆姿会话（开启时为预览态，确认前不写编辑源文档/历史） */
+  poseSession: PoseSessionView | null;
 }
 
 const HISTORY_LIMIT = 120;
+
+/** 画布逻辑尺寸（与 CanvasStage 一致），用于判定目标是否出界 */
+export const CANVAS_SIZE = { width: 960, height: 560 } as const;
+
+function pointInCanvas(p: Vec2): boolean {
+  return p.x >= 0 && p.x <= CANVAS_SIZE.width && p.y >= 0 && p.y <= CANVAS_SIZE.height;
+}
 
 type Listener = () => void;
 
@@ -73,6 +135,7 @@ export class WorkbenchStore {
   private lastSavedAt: number | null = null;
   private dirty = false;
   private revision = 0;
+  private poseSession: PoseSessionInternal | null = null;
   private listeners = new Set<Listener>();
   /** useSyncExternalStore 要求 getSnapshot 引用稳定，状态对象缓存到下次 emit */
   private cachedState: StoreState | null = null;
@@ -139,6 +202,30 @@ export class WorkbenchStore {
       lastSavedAt: this.lastSavedAt,
       dirty: this.dirty,
       revision: this.revision,
+      poseSession: this.poseView(),
+    };
+  }
+
+  private poseView(): PoseSessionView | null {
+    const s = this.poseSession;
+    if (!s) return null;
+    const solve = s.solve;
+    return {
+      armId: s.armId,
+      upperId: s.arm.upperId,
+      forearmId: s.arm.forearmId,
+      handId: s.arm.handId,
+      armName: s.armName,
+      targetWorld: s.targetWorld,
+      options: s.options,
+      solve,
+      error: s.error,
+      targetInCanvas: pointInCanvas(s.targetWorld),
+      canConfirm: !s.error && !!solve && solve.result.targetReached,
+      lastValidRotations: s.lastValidRotations,
+      bone1: s.arm.bone1,
+      bone2: s.arm.bone2,
+      scaledParent: s.arm.scaledParent,
     };
   }
 
@@ -166,8 +253,11 @@ export class WorkbenchStore {
     mode: 'commit' | 'coalesce' = 'commit',
     coalesceKey?: string,
   ): void {
-    // 任何编辑都使旧的异步播放求值失效
+    // 任何编辑都使旧的异步播放求值失效，并结束进行中的摆姿预览
     this.interruptPlayback();
+    if (this.poseSession) {
+      this.poseSession = null;
+    }
 
     if (mode === 'coalesce' && coalesceKey) {
       if (!this.coalesce || this.coalesce.key !== coalesceKey) {
@@ -278,6 +368,7 @@ export class WorkbenchStore {
   // ---------- 撤销/重做 ----------
   undo(): void {
     if (this.transient) this.endDrag();
+    if (this.poseSession) this.poseSession = null;
     const entry = this.past.pop();
     if (!entry) return;
     this.clearCoalesce();
@@ -295,6 +386,7 @@ export class WorkbenchStore {
 
   redo(): void {
     if (this.transient) this.endDrag();
+    if (this.poseSession) this.poseSession = null;
     const entry = this.future.pop();
     if (!entry) return;
     this.clearCoalesce();
@@ -313,6 +405,7 @@ export class WorkbenchStore {
   // ---------- 选择 ----------
   select(id: string | null): void {
     if (id !== null && !this.doc.objects[id]) return;
+    // 摆姿会话中切换选中不改变会话目标，但会让 UI 的详情面板切走；保持会话本身不变。
     this.selectedId = id;
     this.emit();
   }
@@ -320,6 +413,139 @@ export class WorkbenchStore {
   setHover(id: string | null): void {
     if (this.hoverId === id) return;
     this.hoverId = id;
+    this.emit();
+  }
+
+  // ---------- 摆姿（两骨 IK） ----------
+  /**
+   * 开启摆姿会话：解析手臂，把末端目标初始化为当前腕点。
+   * 会话期间一律走预览（displayDoc = 预览副本），绝不写编辑源文档 / 历史 / 关键帧。
+   */
+  beginPose(armId: string): { ok: boolean; reason?: string } {
+    if (this.poseSession) this.cancelPose();
+    if (this.scrubbing) {
+      // 采样视图下腕点来自播放求值，先回到编辑态，避免用采样值当起点。
+      this.scrubbing = false;
+      this.displayDoc = this.doc;
+      this.views = computeViews(this.displayDoc);
+    }
+    const arm = inspectPoseArm(this.doc, this.views, armId);
+    if ('error' in arm) {
+      this.lastError = `无法开启摆姿：${arm.error}`;
+      this.emit();
+      return { ok: false, reason: arm.error };
+    }
+    this.interruptPlayback();
+    const initialRotations = {
+      upper: this.doc.objects[arm.upperId].local.rotation,
+      forearm: this.doc.objects[arm.forearmId].local.rotation,
+    };
+    const session: PoseSessionInternal = {
+      doc: this.doc,
+      views: this.views,
+      arm,
+      armId: arm.upperId,
+      armName: this.doc.objects[arm.upperId]?.name ?? arm.upperId,
+      targetWorld: { ...arm.wrist },
+      options: defaultPoseOptions(),
+      solve: null,
+      error: null,
+      lastValidRotations: initialRotations,
+      lastBend:
+        initialRotations.forearm > 1e-9 ? -1 : initialRotations.forearm < -1e-9 ? 1 : 0,
+    };
+    this.poseSession = session;
+    this.recomputePose();
+    return { ok: true };
+  }
+
+  setPoseTarget(targetWorld: Vec2): void {
+    if (!this.poseSession) return;
+    this.poseSession.targetWorld = { ...targetWorld };
+    this.recomputePose();
+  }
+
+  setPoseOptions(patch: Partial<PoseOptions>): void {
+    if (!this.poseSession) return;
+    this.poseSession.options = { ...this.poseSession.options, ...patch };
+    this.recomputePose();
+  }
+
+  /** 以同一求解结果更新显示：只换 displayDoc 为预览副本，编辑源文档不变 */
+  private recomputePose(): void {
+    const s = this.poseSession;
+    if (!s) return;
+    s.error = null;
+    const solved = solvePoseArm(
+      s.doc,
+      s.views,
+      s.armId,
+      s.targetWorld,
+      s.options,
+      s.lastValidRotations,
+      s.lastBend,
+    );
+    if ('error' in solved) {
+      s.error = solved.error;
+      s.solve = null;
+      this.displayDoc = s.doc;
+      this.views = s.views;
+      this.emit();
+      return;
+    }
+    s.solve = solved;
+    if (solved.result.targetReached && solved.localRotations) {
+      s.lastValidRotations = solved.localRotations;
+      if (solved.result.selected) s.lastBend = solved.result.selected.bendSign;
+    }
+    const rotations = s.lastValidRotations;
+    if (rotations) {
+      this.displayDoc = buildPosePreviewDoc(s.doc, s.arm.upperId, s.arm.forearmId, rotations);
+    } else {
+      this.displayDoc = s.doc;
+    }
+    this.views = computeViews(this.displayDoc);
+    this.emit();
+  }
+
+  /** 确认：用最后成功求解的同一结果一次性提交姿态（及可选关键帧），只产生一条历史 */
+  confirmPose(): { ok: boolean; reason?: string } {
+    const s = this.poseSession;
+    if (!s) return { ok: false, reason: '当前没有摆姿会话' };
+    if (s.error) return { ok: false, reason: s.error };
+    if (!s.solve || !s.solve.result.targetReached || !s.lastValidRotations) {
+      return {
+        ok: false,
+        reason: s.solve?.result.note ?? '目标未到达或姿态不可提交，请调整目标或关节/地面条件。',
+      };
+    }
+    const rotations = s.lastValidRotations;
+    const writeKf = s.options.writeKeyframe;
+    const upperId = s.arm.upperId;
+    const forearmId = s.arm.forearmId;
+    const time = this.playTime;
+    this.poseSession = null;
+    this.mutate(`摆姿 ${s.armName}`, (draft) => {
+      const upper = draft.objects[upperId];
+      const forearm = draft.objects[forearmId];
+      upper.local.rotation = rotations.upper;
+      forearm.local.rotation = rotations.forearm;
+      if (writeKf) {
+        // 与“记录关键帧”一致：写入完整局部值，避免播放时 tx/ty 等无关键帧属性取默认值
+        // 而丢失手臂基准位置。两段旋转均来自同一求解结果。
+        draft.objects[upperId] = upsertKeyframe(upper, time, { ...upper.local });
+        draft.objects[forearmId] = upsertKeyframe(forearm, time, { ...forearm.local });
+      }
+    });
+    return { ok: true };
+  }
+
+  /** 取消：丢弃预览，恢复会话开始前的显示；不产生历史 */
+  cancelPose(): void {
+    if (!this.poseSession) return;
+    this.poseSession = null;
+    this.displayDoc = this.doc;
+    this.views = computeViews(this.displayDoc);
     this.emit();
   }
 
@@ -538,6 +764,8 @@ export class WorkbenchStore {
 
   play(): void {
     if (this.playing) return;
+    // 播放会以采样文档替换显示，结束任何进行中的摆姿预览
+    if (this.poseSession) this.poseSession = null;
     // 从当前时间继续；已到结尾则从头开始
     if (this.playTime >= this.doc.duration) this.playTime = 0;
     this.playing = true;
@@ -583,6 +811,7 @@ export class WorkbenchStore {
 
   seek(time: number): void {
     this.interruptPlayback();
+    if (this.poseSession) this.poseSession = null;
     const t = Math.min(Math.max(time, 0), this.doc.duration);
     this.playTime = t;
     this.scrubbing = true;

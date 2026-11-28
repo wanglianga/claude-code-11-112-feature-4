@@ -1,5 +1,6 @@
 import { invert, transformPoint, type Mat3, type Vec2 } from './math2d';
 import type { HitResult, ObjectView, SceneDocument, ShapeDef } from './types';
+import type { PoseOverlay } from './poseScene';
 
 /**
  * Canvas 渲染器：所有图形均为内置矢量定义，按对象世界矩阵绘制，
@@ -329,4 +330,126 @@ export function hitRotateHandle(view: ObjectView, point: Vec2): boolean {
   const hx = view.worldPosition.x + Math.sin(angle) * 46;
   const hy = view.worldPosition.y - Math.cos(angle) * 46;
   return Math.hypot(point.x - hx, point.y - hy) <= 9;
+}
+
+/**
+ * 摆姿叠加层：可达圆、地面线、两个肘候选、选中的幽灵骨架与末端目标。
+ * 全部用画布世界坐标绘制；这只影响显示，不会改动文档。
+ */
+export function renderPoseOverlay(
+  ctx: CanvasRenderingContext2D,
+  overlay: PoseOverlay,
+  bone1: number,
+  bone2: number,
+  width: number,
+): void {
+  const { root, targetWorld, effectiveTargetWorld, ghostElbow, ghostWrist, reached } = overlay;
+
+  ctx.save();
+  ctx.setLineDash([]);
+
+  // 可达圆（两段总长）与最小半径（两段差）
+  ctx.strokeStyle = 'rgba(47, 124, 246, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath();
+  ctx.arc(root.x, root.y, bone1 + bone2, 0, Math.PI * 2);
+  ctx.stroke();
+  const minR = Math.abs(bone1 - bone2);
+  if (minR > 0.5) {
+    ctx.beginPath();
+    ctx.arc(root.x, root.y, minR, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 地面线
+  ctx.strokeStyle = 'rgba(224, 93, 93, 0.75)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([8, 5]);
+  ctx.beginPath();
+  ctx.moveTo(0, overlay.groundY);
+  ctx.lineTo(width, overlay.groundY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(224, 93, 93, 0.9)';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText(`地面 y=${overlay.groundY.toFixed(1)}`, 8, overlay.groundY - 5);
+
+  // 肘候选
+  for (const c of overlay.candidates) {
+    ctx.beginPath();
+    ctx.arc(c.elbowWorld.x, c.elbowWorld.y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = c.valid ? 'rgba(124, 201, 143, 0.9)' : 'rgba(150, 156, 170, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = c.valid ? '#3f8f55' : '#6b7280';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = c.valid ? '#3f8f55' : '#6b7280';
+    ctx.fillText(c.id, c.elbowWorld.x + 7, c.elbowWorld.y - 6);
+  }
+
+  // 幽灵骨架（选中解 / 最后合法姿态）
+  if (ghostElbow && ghostWrist) {
+    ctx.strokeStyle = reached ? 'rgba(47, 124, 246, 0.95)' : 'rgba(150, 156, 170, 0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(root.x, root.y);
+    ctx.lineTo(ghostElbow.x, ghostElbow.y);
+    ctx.lineTo(ghostWrist.x, ghostWrist.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ghostElbow.x, ghostElbow.y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = reached ? '#2f7cf6' : '#96a0b2';
+    ctx.fill();
+  }
+
+  // 根点
+  ctx.beginPath();
+  ctx.arc(root.x, root.y, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#2f7cf6';
+  ctx.fill();
+
+  // 目标标记：到达为橙色实心；不可达为红色空心 X 并用红色虚线连出未达段
+  if (!reached) {
+    ctx.strokeStyle = 'rgba(224, 93, 93, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(root.x, root.y);
+    const dx = targetWorld.x - root.x;
+    const dy = targetWorld.y - root.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const r = bone1 + bone2;
+    ctx.lineTo(root.x + (dx / d) * r, root.y + (dy / d) * r);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(targetWorld.x - 7, targetWorld.y - 7);
+    ctx.lineTo(targetWorld.x + 7, targetWorld.y + 7);
+    ctx.moveTo(targetWorld.x + 7, targetWorld.y - 7);
+    ctx.lineTo(targetWorld.x - 7, targetWorld.y + 7);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(targetWorld.x, targetWorld.y, 7, 0, Math.PI * 2);
+  ctx.fillStyle = reached ? 'rgba(240, 179, 94, 0.95)' : 'rgba(240, 179, 94, 0.25)';
+  ctx.fill();
+  ctx.strokeStyle = '#b57623';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 容差内被夹到可达边界的实际末端位置
+  if (effectiveTargetWorld && reached) {
+    const dx = effectiveTargetWorld.x - targetWorld.x;
+    const dy = effectiveTargetWorld.y - targetWorld.y;
+    if (Math.hypot(dx, dy) > 0.5) {
+      ctx.beginPath();
+      ctx.arc(effectiveTargetWorld.x, effectiveTargetWorld.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#b57623';
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
 }
